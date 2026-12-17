@@ -30,9 +30,6 @@ on:
       - '.github/workflows/**'
   workflow_dispatch:
 
-env:
-  IMAGE: ghcr.io/beacherz/cdt-management
-
 jobs:
   image:
     runs-on: ubuntu-latest
@@ -52,10 +49,12 @@ jobs:
         run: |
           set -euo pipefail
           ver="$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' app/settings.py)"
+          image="ghcr.io/$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
           echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "date=$(git log -1 --format=%cI)" >> "$GITHUB_OUTPUT"
-          echo "版本 $ver，提交 $(git rev-parse --short HEAD)"
+          echo "镜像 $image，版本 $ver，提交 $(git rev-parse --short HEAD)"
 
       # 版本号只有两个真相来源：app/settings.py 和 web/package.json。
       # tag 与它们不一致时直接失败，而不是默默发一个版本号对不上的镜像。
@@ -149,7 +148,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.IMAGE }}
+          images: ${{ steps.stamp.outputs.image }}
           flavor: |
             latest=false
           tags: |
