@@ -8,6 +8,7 @@ import {
   Power,
   PowerOff,
   RefreshCw,
+  Shield,
   Trash2,
 } from 'lucide-react'
 import { regionLabel } from '../regions'
@@ -144,15 +145,24 @@ export default function KeepaliveView({
                   </div>
                 </div>
 
-                {/* 身份行①：实例 ID 靠左，站点类型靠右 */}
+                {/* 身份行①：实例 ID 靠左，代理与站点类型靠右 */}
                 <div className="meta-line">
                   <code style={{ fontSize: 12 }} title={item.instance_id}>
                     {item.instance_id || '未填实例 ID'}
                   </code>
-                  <span
-                    className={`site-tag meta-right ${item.site === 'international' ? 'intl' : ''}`}
-                  >
-                    {item.site === 'international' ? '国际站' : '中国站'}
+                  <span className="meta-right">
+                    {item.proxy_configured && (
+                      <span
+                        className="proxy-tag"
+                        title={`阿里云 API 经由代理：${item.socks5_proxy_masked || 'SOCKS5'}`}
+                      >
+                        <Shield size={10} />
+                        SOCKS5
+                      </span>
+                    )}
+                    <span className={`site-tag ${item.site === 'international' ? 'intl' : ''}`}>
+                      {item.site === 'international' ? '国际站' : '中国站'}
+                    </span>
                   </span>
                 </div>
                 {/* 身份行②：公网 IP 靠左，地域靠右 */}

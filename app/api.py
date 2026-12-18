@@ -725,6 +725,8 @@ def server_summary(
         "traffic_checked_at": server.get("traffic_checked_at") or 0,
         "status_checked_at": server.get("status_checked_at") or 0,
         "secret_configured": server.get("secret_configured", False),
+        "proxy_configured": bool(server.get("proxy_configured")),
+        "socks5_proxy_masked": server.get("socks5_proxy_masked") or "",
         # None 表示闲散机器：没编进任何自动化流程，可以随时手动开关机
         "managed": owner,
         # 本月账单 + 账户余额快照（慢数据，后台定时刷新，读库不出网）
@@ -1024,6 +1026,29 @@ def register(app: FastAPI) -> None:
                     status_code=409, detail="公网 IP 操作收尾前不能修改 AccessKey ID、实例 ID 或地域",
                 )
         return {"id": repo.upsert_server(payload)}
+
+    @app.post("/api/v1/servers/test-proxy")
+    def test_server_proxy(request: Request, payload: dict[str, Any], user: str = Depends(require_admin)):  # noqa: ANN202, ARG001
+        """测试实例级 SOCKS5 代理连通性并回显出口 IP。
+
+        支持两种场景：
+        1. 表单里直接填了新地址（保存前先测）；
+        2. 编辑已有实例且输入框留空，传 server_id 直接测库里已加密保存的代理。
+        """
+        require_csrf(request)
+        raw_proxy = str(payload.get("socks5_proxy") or "").strip()
+        if not raw_proxy:
+            server_id = int(payload.get("server_id") or 0)
+            if server_id:
+                server = repo.get_server(server_id, decrypt_secret=True)
+                if server is None:
+                    raise HTTPException(status_code=404, detail="实例不存在")
+                raw_proxy = str(server.get("socks5_proxy") or "").strip()
+                if not raw_proxy:
+                    raise ValueError("该实例尚未配置 SOCKS5 代理")
+            else:
+                raise ValueError("请先填写 SOCKS5 代理地址")
+        return aliyun.test_socks5_proxy(raw_proxy)
 
     @app.post("/api/v1/servers/reorder")
     def reorder_servers(request: Request, payload: dict[str, Any], user: str = Depends(require_admin)):  # noqa: ANN202, ARG001

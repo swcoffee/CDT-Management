@@ -178,7 +178,7 @@ def is_session_revoked(token_id: str) -> bool:
 # --------------------------------------------------------------------------
 
 SERVER_COLUMNS = (
-    "id, label, access_key_id, access_key_secret, region_id, site, instance_id, "
+    "id, label, access_key_id, access_key_secret, socks5_proxy, region_id, site, instance_id, "
     "quota_gb, threshold_gb, remark, traffic_used, instance_status, stop_mode, stopped_mode, "
     "public_ip, traffic_checked_at, status_checked_at, monthly_cost, balance_amount, "
     "billing_currency, billing_cycle, billing_updated_at, billing_error, created_at, sort_order, "
@@ -202,6 +202,36 @@ def normalize_stop_mode(value: Any) -> str:
 def normalize_site(value: Any) -> str:
     site = str(value or "").strip().lower()
     return site if site in SITE_TYPES else "china"
+
+
+def _attach_proxy_summary(item: dict[str, Any], *, decrypt_secret: bool = False) -> None:
+    """处理行里的加密代理字段：始终剥离密文，只按需返回脱敏展示或调用所需的明文。"""
+    proxy_cipher = str(item.pop("socks5_proxy", "") or "")
+    item["proxy_configured"] = bool(proxy_cipher)
+    if decrypt_secret:
+        if not proxy_cipher:
+            item["socks5_proxy"] = ""
+            item["socks5_proxy_masked"] = ""
+        else:
+            try:
+                plain = security.decrypt(proxy_cipher)
+            except Exception as exc:
+                # 解密失败绝不能静默退回直连，否则会意外暴露宿主机真实 IP
+                raise ValueError(
+                    f"{item.get('label') or '该服务器'} 的 SOCKS5 代理凭据解密失败，"
+                    "通常是 master.key 被替换或丢失，请重新填写代理配置"
+                ) from exc
+            item["socks5_proxy"] = plain
+            item["socks5_proxy_masked"] = aliyun.mask_proxy(plain)
+        return
+    if not proxy_cipher:
+        item["socks5_proxy_masked"] = ""
+        return
+    try:
+        item["socks5_proxy_masked"] = aliyun.mask_proxy(security.decrypt(proxy_cipher))
+    except Exception:
+        item["socks5_proxy_masked"] = "⚠️ 解密失败"
+        item["proxy_configured"] = False
 
 
 def _server_row(row: Any, decrypt_secret: bool = False) -> dict[str, Any]:
@@ -232,6 +262,7 @@ def _server_row(row: Any, decrypt_secret: bool = False) -> dict[str, Any]:
         except Exception:
             item["access_key_masked"] = "⚠️ 解密失败"
             item["secret_configured"] = False
+    _attach_proxy_summary(item, decrypt_secret=decrypt_secret)
     return item
 
 
@@ -298,7 +329,7 @@ def upsert_server(payload: dict[str, Any]) -> int:
     # 国内机被写成 20），现在一律沿用原值。
     existing = (
         db.query_one(
-            "SELECT access_key_id, access_key_secret, site, instance_id, stop_mode, "
+            "SELECT access_key_id, access_key_secret, socks5_proxy, site, instance_id, stop_mode, "
             "region_id, quota_gb, threshold_gb FROM servers WHERE id=?",
             (server_id,),
         )
@@ -342,6 +373,23 @@ def upsert_server(payload: dict[str, Any]) -> int:
     if threshold <= 0 or threshold > quota:
         raise ValueError(f"阈值必须大于 0 且不超过配额 {quota:g} GB")
 
+    # 实例级 SOCKS5 代理：未传字段时编辑保持原值、新建留空；显式清空或传空串且未带 keep 则清为直连；
+    # 传了非空地址先规范化并校验，再按 AES-GCM 加密入库。
+    if payload.get("socks5_proxy_clear"):
+        proxy_encrypted = ""
+    elif "socks5_proxy" not in payload:
+        proxy_encrypted = str(existing["socks5_proxy"] or "") if existing is not None else ""
+    else:
+        raw_proxy = str(payload.get("socks5_proxy") or "").strip()
+        if not raw_proxy:
+            if existing is not None and payload.get("socks5_proxy_keep"):
+                proxy_encrypted = str(existing["socks5_proxy"] or "")
+            else:
+                proxy_encrypted = ""
+        else:
+            normalized_proxy = aliyun.normalize_socks5_proxy(raw_proxy)
+            proxy_encrypted = security.encrypt(normalized_proxy)
+
     if server_id:
         if not ak:
             ak = existing["access_key_id"]
@@ -365,7 +413,7 @@ def upsert_server(payload: dict[str, Any]) -> int:
             else ""
         )
         db.execute(
-            "UPDATE servers SET label=?, access_key_id=?, access_key_secret=?, region_id=?, "
+            "UPDATE servers SET label=?, access_key_id=?, access_key_secret=?, socks5_proxy=?, region_id=?, "
             "site=?, instance_id=?, quota_gb=?, threshold_gb=?, remark=?, stop_mode=?"
             + reset_billing
             + " WHERE id=?",
@@ -373,6 +421,7 @@ def upsert_server(payload: dict[str, Any]) -> int:
                 label or ak[-6:],
                 ak,
                 encrypted,
+                proxy_encrypted,
                 region,
                 site,
                 instance,
@@ -390,12 +439,13 @@ def upsert_server(payload: dict[str, Any]) -> int:
     if not sk:
         raise ValueError("新建服务器必须填写 AccessKey Secret")
     return db.insert(
-        "INSERT INTO servers(label, access_key_id, access_key_secret, region_id, site, instance_id, "
-        "quota_gb, threshold_gb, remark, stop_mode, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO servers(label, access_key_id, access_key_secret, socks5_proxy, region_id, site, instance_id, "
+        "quota_gb, threshold_gb, remark, stop_mode, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             label or ak[-6:],
             ak,
             security.encrypt(sk),
+            proxy_encrypted,
             region,
             site,
             instance,
@@ -722,10 +772,15 @@ def list_keepalives() -> list[dict[str, Any]]:
         "SELECT k.id, k.server_id, k.enabled, k.created_at, k.start_time, k.end_time, "
         "k.start_day, k.end_day, s.label, s.instance_status, s.stop_mode, "
         "s.stopped_mode, s.public_ip, s.traffic_used, s.quota_gb, s.threshold_gb, "
-        "s.instance_id, s.region_id, s.site, s.status_checked_at "
+        "s.instance_id, s.region_id, s.site, s.status_checked_at, s.socks5_proxy "
         "FROM keepalives k JOIN servers s ON s.id=k.server_id ORDER BY k.id"
     )
-    return [dict(row) for row in rows]
+    items = []
+    for row in rows:
+        item = dict(row)
+        _attach_proxy_summary(item, decrypt_secret=False)
+        items.append(item)
+    return items
 
 
 def get_keepalive(keepalive_id: int) -> dict[str, Any] | None:

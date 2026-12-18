@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import logging
 import re
@@ -13,6 +14,9 @@ import socket
 import threading
 import time
 from typing import Any
+from urllib.parse import quote, unquote, urlsplit
+
+import requests
 
 from . import settings
 
@@ -58,6 +62,10 @@ def classify_error(exc: Exception | str) -> str:
     """把异常归成大类，供上层决定重试策略：auth 停手、throttle 退避、stock 换机、transient 计重试。"""
     text = str(exc)
     low = text.lower()
+    if any(hint in low for hint in _PROXY_AUTH_HINTS):
+        return "auth"
+    if any(hint in low for hint in _PROXY_ERROR_HINTS):
+        return "transient"
     if any(hint in low for hint in _AUTH_ERROR_HINTS):
         return "auth"
     if any(hint in low for hint in _THROTTLE_HINTS):
@@ -71,6 +79,24 @@ def classify_error(exc: Exception | str) -> str:
 
 # SDK 原始异常动辄几百字符：整条签名 URL + 对象地址，还带 AccessKeyId / Signature。
 # 直接写进事件既没法看，也等于把凭据摊在通知里。这里归成一句人话再往上抛。
+_PROXY_AUTH_HINTS = (
+    "socks5autherror",
+    "invalid username/password",
+    "proxy authentication",
+    "authentication failed",
+    "no acceptable authentication methods",
+)
+_PROXY_ERROR_HINTS = (
+    "proxyerror",
+    "cannot connect to proxy",
+    "unable to connect to proxy",
+    "socks5error",
+    "sockshttp",
+    "sockshttps",
+    "general socks server failure",
+    "connection not allowed by ruleset",
+    "socks connection",
+)
 _NET_ERROR_HINTS = (
     "network is unreachable",
     "max retries exceeded",
@@ -101,6 +127,7 @@ _NO_STOCK_HINTS = ("insufficientinventory", "nostock")
 _SECRET_PARAM_RE = re.compile(
     r"(?i)\b(Signature|AccessKeyId|AccessKeySecret|SecurityToken|SignatureNonce)=([^&\s'\"]+)"
 )
+_PROXY_CRED_RE = re.compile(r"(?i)\b(socks5h?|https?)://[^/\s'\"]+@([^\s'\"]+)")
 
 
 def _error_host(text: str) -> str:
@@ -110,6 +137,7 @@ def _error_host(text: str) -> str:
 
 def _redact(text: str) -> str:
     text = _SECRET_PARAM_RE.sub(r"\1=***", text)
+    text = _PROXY_CRED_RE.sub(r"\1://***@\2", text)
     text = re.sub(r"<[^>]*object at 0x[0-9a-fA-F]+>", "<sdk-error>", text)
     # 对象地址每次调用都不一样。留着它，同一句错误在事件进度里「每行都不同」，
     # 相邻去重就失效了 —— 5 秒一轮的确认器能把一条保活事件刷满。
@@ -123,6 +151,12 @@ def brief_error(exc: Exception | str) -> str:
     low = text.lower()
     host = _error_host(text)
 
+    if any(hint in low for hint in _PROXY_AUTH_HINTS):
+        return "SOCKS5 代理鉴权失败（请检查用户名或密码）"
+    if any(hint in low for hint in _PROXY_ERROR_HINTS):
+        if any(hint in low for hint in _TIMEOUT_HINTS):
+            return "SOCKS5 代理连接超时（请检查代理地址与网络）"
+        return "SOCKS5 代理连接失败（请检查代理地址与连通性）"
     if any(hint in low for hint in _NET_ERROR_HINTS):
         return f"网络不可达（{host}）" if host else "网络不可达"
     if any(hint in low for hint in _TIMEOUT_HINTS):
@@ -382,17 +416,214 @@ def get_instance_bill(account: dict, cycle: str) -> dict[str, Any]:
     return {"total": round(total, 2), "site": site}
 
 
+# --------------------------------------------------------------------------
+# 实例级 SOCKS5 代理（隔离多账号调用阿里云 API 的出口 IP）
+# --------------------------------------------------------------------------
+
+def normalize_socks5_proxy(raw: str | None) -> str:
+    """校验并规范化 SOCKS5 代理地址，空串返回空串（表示直连）。
+
+    - 统一转为 `socks5h://`（远程 DNS 解析），避免宿主机 DNS 泄漏；
+    - 兼容直接粘贴 `host:port`、`user:pass@host:port` 及常见服务商格式 `host:port:user:pass`；
+    - 拒绝非 SOCKS5 协议、缺失端口、非法端口以及包含空白/路径/查询串的输入。
+    """
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    if any(ch.isspace() or ord(ch) < 32 for ch in text):
+        raise ValueError("SOCKS5 代理地址不能包含空格或换行")
+
+    # 兼容代理服务商常见的四段写法：host:port:user:pass（非 URL、非 IPv6；允许密码内含 @/# 等字符）
+    if "://" not in text and "[" not in text:
+        parts = text.split(":", 3)
+        if (
+            len(parts) == 4
+            and parts[0]
+            and "@" not in parts[0]
+            and "@" not in parts[1]
+            and ("." in parts[0] or parts[0].lower() == "localhost")
+            and parts[1].isdigit()
+        ):
+            host_part, port_part, user_part, pass_part = parts
+            auth = quote(user_part, safe="")
+            if pass_part:
+                auth += ":" + quote(pass_part, safe="")
+            text = f"socks5h://{auth}@{host_part}:{port_part}"
+        else:
+            text = f"socks5h://{text}"
+    elif "://" not in text:
+        text = f"socks5h://{text}"
+
+    parsed = urlsplit(text)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("socks5", "socks5h"):
+        raise ValueError("仅支持 SOCKS5 代理（格式：socks5h://[用户名:密码@]主机:端口）")
+    if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        raise ValueError("SOCKS5 代理地址不能包含路径或查询参数")
+
+    hostname = (parsed.hostname or "").strip()
+    if not hostname:
+        raise ValueError("SOCKS5 代理缺少主机地址")
+    try:
+        port = parsed.port
+    except ValueError:
+        raise ValueError("SOCKS5 代理端口无效，需为 1–65535 的整数") from None
+    if port is None:
+        raise ValueError("SOCKS5 代理必须包含端口（例如 socks5h://1.2.3.4:1080）")
+    if not 1 <= port <= 65535:
+        raise ValueError("SOCKS5 代理端口必须在 1–65535 之间")
+
+    host_fmt = f"[{hostname}]" if ":" in hostname else hostname
+    auth = ""
+    if parsed.username is not None:
+        user_enc = quote(unquote(parsed.username), safe="")
+        if parsed.password is not None:
+            pass_enc = quote(unquote(parsed.password), safe="")
+            auth = f"{user_enc}:{pass_enc}@"
+        else:
+            auth = f"{user_enc}@"
+    return f"socks5h://{auth}{host_fmt}:{port}"
+
+
+def mask_proxy(raw: str | None) -> str:
+    """脱敏代理地址供界面展示：隐藏账密，只保留协议与主机端口。"""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    try:
+        normalized = normalize_socks5_proxy(text)
+    except ValueError:
+        return _redact(text)
+    parsed = urlsplit(normalized)
+    hostname = parsed.hostname or ""
+    host_fmt = f"[{hostname}]" if ":" in hostname else hostname
+    auth = "***@" if parsed.username is not None else ""
+    return f"socks5h://{auth}{host_fmt}:{parsed.port}"
+
+
+def _extract_ip(text: str) -> str:
+    candidate = (text or "").strip()
+    if not candidate:
+        return ""
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return ""
+
+
+def test_socks5_proxy(proxy_url: str, *, timeout: int = 10) -> dict[str, Any]:
+    """通过指定 SOCKS5 代理测试连通性并回显出口 IP。
+
+    严禁静默降级直连：强制 `session.trust_env = False` 且显式绑定 proxies，
+    只有真实经由该 SOCKS5 代理连通才返回 ok=True。
+    """
+    normalized = normalize_socks5_proxy(proxy_url)
+    if not normalized:
+        raise ValueError("请先填写 SOCKS5 代理地址")
+    masked = mask_proxy(normalized)
+
+    if settings.DRY_RUN:
+        return {
+            "ok": True,
+            "exit_ip": "203.0.113.88",
+            "latency_ms": 38,
+            "proxy_masked": masked,
+            "message": "代理连通正常（DRY RUN 模拟）· 出口 IP 203.0.113.88",
+            "dry_run": True,
+        }
+
+    proxies = {"http": normalized, "https": normalized}
+    session = requests.Session()
+    session.trust_env = False
+    headers = {"User-Agent": "cdt-management-proxy-check/1.0"}
+    req_timeout = (min(timeout, 6), timeout)
+    started = time.monotonic()
+
+    ip_probes = (
+        ("https://api.ipify.org?format=json", "json"),
+        ("https://ifconfig.me/ip", "text"),
+        ("https://myip.ipip.net/s", "text"),
+    )
+    last_exc: Exception | None = None
+    try:
+        for url, mode in ip_probes:
+            try:
+                resp = session.get(url, proxies=proxies, headers=headers, timeout=req_timeout)
+                if resp.status_code == 200:
+                    if mode == "json":
+                        ip = _extract_ip(str((resp.json() or {}).get("ip") or ""))
+                    else:
+                        ip = _extract_ip(resp.text)
+                    if ip:
+                        latency_ms = max(1, int((time.monotonic() - started) * 1000))
+                        return {
+                            "ok": True,
+                            "exit_ip": ip,
+                            "latency_ms": latency_ms,
+                            "proxy_masked": masked,
+                            "message": f"代理可用 · 出口 IP {ip} · {latency_ms} ms",
+                        }
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                low = str(exc).lower()
+                # 代理本身鉴权失败或拒绝连接，直接终止，避免无谓重复等待
+                if any(h in low for h in _PROXY_AUTH_HINTS) or "connection refused" in low:
+                    break
+
+        # 出口 IP 服务可能被策略限制，再补测阿里云 CDT 接口（只要有 HTTP 响应即说明隧道通畅）
+        if last_exc is None or not any(h in str(last_exc).lower() for h in _PROXY_AUTH_HINTS):
+            try:
+                resp = session.get(
+                    f"https://{CDT_DOMAIN}/",
+                    proxies=proxies,
+                    headers=headers,
+                    timeout=req_timeout,
+                )
+                if resp.status_code > 0:
+                    latency_ms = max(1, int((time.monotonic() - started) * 1000))
+                    return {
+                        "ok": True,
+                        "exit_ip": "",
+                        "latency_ms": latency_ms,
+                        "proxy_masked": masked,
+                        "message": f"代理可连通阿里云接口 · {latency_ms} ms（出口 IP 查询不可达）",
+                    }
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+    finally:
+        session.close()
+
+    detail = brief_error(last_exc) if last_exc is not None else "SOCKS5 代理连通测试失败"
+    return {
+        "ok": False,
+        "exit_ip": "",
+        "latency_ms": 0,
+        "proxy_masked": masked,
+        "message": detail,
+    }
+
+
 def _client(
     account: dict, region: str | None = None, *, auto_retry: bool = True, timeout: int | None = None,
 ) -> "AcsClient":
     if not _SDK_READY:
         raise AliyunError("阿里云 SDK 未安装，无法调用真实接口")
+    raw_proxy = str(account.get("socks5_proxy") or "").strip()
+    proxy_map: dict[str, str] | None = None
+    if raw_proxy:
+        try:
+            proxy_url = normalize_socks5_proxy(raw_proxy)
+        except ValueError as exc:
+            # 代理配置损坏时绝不静默回退直连，避免暴露宿主机真实 IP
+            raise AliyunError(f"SOCKS5 代理配置无效：{exc}", kind="auth") from exc
+        proxy_map = {"http": proxy_url, "https": proxy_url}
     return AcsClient(
         account["access_key_id"],
         account["access_key_secret"],
         region or account["region_id"],
         auto_retry=auto_retry,
         timeout=int(timeout or settings.HTTP_TIMEOUT),
+        proxy=proxy_map,
     )
 
 

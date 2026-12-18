@@ -1,9 +1,20 @@
 import { useState } from 'react'
-import { Globe2, Info, KeyRound, MapPin, Server, TriangleAlert } from 'lucide-react'
+import {
+  CheckCircle2,
+  Globe2,
+  Info,
+  KeyRound,
+  LoaderCircle,
+  MapPin,
+  Server,
+  Shield,
+  TriangleAlert,
+  Wifi,
+} from 'lucide-react'
 import { post } from '../api'
 import { DEFAULT_REGION, GROUP_ORDER, poolOf, regionsFor } from '../regions'
 import type { Server as ServerType, SiteType, StopMode } from '../types'
-import { Modal, Segmented } from './ui'
+import { Modal, Segmented, Switch } from './ui'
 import { RegionFlag } from './RegionFlag'
 import ConfirmDialog from './ConfirmDialog'
 import ProbeCard from './ProbeCard'
@@ -64,7 +75,11 @@ export default function ServerDialog({
     ),
     stop_mode: (server?.stop_mode ?? 'StopCharging') as StopMode,
     remark: server?.remark ?? '',
+    socks5_proxy: '',
   }))
+  const [proxyEnabled, setProxyEnabled] = useState(Boolean(server?.proxy_configured))
+  const [testingProxy, setTestingProxy] = useState(false)
+  const [proxyTest, setProxyTest] = useState<{ ok: boolean; message: string } | null>(null)
   const [error, setError] = useState('')
   // 出错的那一格（input 的 id），用来描红 + 聚焦；一开始填就清掉
   const [badField, setBadField] = useState('')
@@ -149,7 +164,36 @@ export default function ServerDialog({
     if (!form.instance_id.trim() && !legacyWithoutId) {
       return { id: 'instance', message: '请填写实例 ID' }
     }
+    if (proxyEnabled && !form.socks5_proxy.trim() && !(editing && server?.proxy_configured)) {
+      return { id: 'socks5Proxy', message: '已开启 SOCKS5 代理，请填写代理地址或关闭开关' }
+    }
     return null
+  }
+
+  async function testProxy() {
+    const typed = form.socks5_proxy.trim()
+    if (!typed && !(editing && server?.proxy_configured)) {
+      fail('socks5Proxy', '请先填写 SOCKS5 代理地址')
+      return
+    }
+    setTestingProxy(true)
+    setProxyTest(null)
+    setError('')
+    setBadField('')
+    try {
+      const res = await post<{ ok: boolean; message: string; exit_ip?: string; latency_ms?: number }>(
+        '/api/v1/servers/test-proxy',
+        {
+          socks5_proxy: typed,
+          server_id: editing ? form.id : 0,
+        },
+      )
+      setProxyTest({ ok: Boolean(res.ok), message: res.message || (res.ok ? '代理连通正常' : '代理连接失败') })
+    } catch (err) {
+      setProxyTest({ ok: false, message: err instanceof Error ? err.message : '测试失败' })
+    } finally {
+      setTestingProxy(false)
+    }
   }
 
   async function save() {
@@ -188,7 +232,17 @@ export default function ServerDialog({
   async function submit() {
     setBusy(true)
     try {
-      await post('/api/v1/servers', { ...form, access_key_id: form.access_key_id.trim() })
+      const typedProxy = form.socks5_proxy.trim()
+      const proxyPayload = !proxyEnabled
+        ? { socks5_proxy: '', socks5_proxy_clear: true }
+        : typedProxy
+          ? { socks5_proxy: typedProxy }
+          : { socks5_proxy: '', socks5_proxy_keep: true }
+      await post('/api/v1/servers', {
+        ...form,
+        ...proxyPayload,
+        access_key_id: form.access_key_id.trim(),
+      })
       onSaved(editing ? '实例已更新' : '实例已添加')
     } catch (err) {
       setError(err instanceof Error ? err.message : '保存失败')
@@ -204,7 +258,7 @@ export default function ServerDialog({
       onClose={onClose}
       footer={
         <>
-          <span className="foot-note">Secret 用本机主密钥加密后存入 SQLite</span>
+          <span className="foot-note">Secret 与代理账密用本机主密钥加密后存入 SQLite</span>
           <span className="spacer" />
           <button className="btn" onClick={onClose}>
             取消
@@ -370,6 +424,78 @@ export default function ServerDialog({
           onChange={(event) => update('remark', event.target.value)}
           placeholder="可选"
         />
+      </div>
+
+      {/* 实例级 SOCKS5 代理（可选）：隔离多账号调用阿里云 API 的出口 IP，防止同 IP 关联风控 */}
+      <div className="proxy-box">
+        <Switch
+          checked={proxyEnabled}
+          onChange={(checked) => {
+            setProxyEnabled(checked)
+            setProxyTest(null)
+            if (badField === 'socks5Proxy') setBadField('')
+            if (error) setError('')
+          }}
+          label="SOCKS5 代理（可选）"
+          hint="调用该实例的阿里云 API 时走独立代理出口 IP，留空或关闭则直连"
+        />
+        {proxyEnabled && (
+          <div className="proxy-body">
+            <div className="field">
+              <label htmlFor="socks5Proxy">
+                <Shield size={12} /> 代理地址
+                {!(editing && server?.proxy_configured) && (
+                  <span className="req" aria-hidden="true">*</span>
+                )}
+                {editing && server?.proxy_configured && server.socks5_proxy_masked && (
+                  <code className="proxy-current" title="当前已保存的代理（账密已脱敏）">
+                    {server.socks5_proxy_masked}
+                  </code>
+                )}
+              </label>
+              <div className="proxy-input-row">
+                <input
+                  id="socks5Proxy"
+                  aria-invalid={badField === 'socks5Proxy'}
+                  className="input mono"
+                  value={form.socks5_proxy}
+                  onChange={(event) => {
+                    update('socks5_proxy', event.target.value)
+                    if (proxyTest) setProxyTest(null)
+                  }}
+                  placeholder={
+                    editing && server?.proxy_configured
+                      ? '留空保持当前代理不变，或输入新地址替换'
+                      : 'socks5h://user:pass@host:port 或 host:port:user:pass'
+                  }
+                  autoComplete="off"
+                />
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={testingProxy || busy}
+                  onClick={() => void testProxy()}
+                >
+                  {testingProxy ? (
+                    <LoaderCircle size={13} className="spin" />
+                  ) : (
+                    <Wifi size={13} />
+                  )}
+                  {testingProxy ? '测试中…' : '测试连接'}
+                </button>
+              </div>
+              <div className="hint">
+                自动按 socks5h 远程解析 DNS；账密加密存储、日志脱敏；代理故障时不会静默回退直连。
+              </div>
+            </div>
+            {proxyTest && (
+              <div className={`proxy-test-result ${proxyTest.ok ? 'ok' : 'fail'}`}>
+                {proxyTest.ok ? <CheckCircle2 size={14} /> : <TriangleAlert size={14} />}
+                <span>{proxyTest.message}</span>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 流量探针是可选高级项，只在编辑已有实例时出现（新建时还没有 id，发不了令牌）。

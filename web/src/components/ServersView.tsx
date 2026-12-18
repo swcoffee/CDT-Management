@@ -17,6 +17,7 @@ import {
   Repeat,
   Scale,
   Server as ServerIcon,
+  Shield,
   Trash2,
   Undo2,
 } from 'lucide-react'
@@ -386,15 +387,24 @@ export default function ServersView({
                   </div>
                 </div>
 
-                {/* 身份行①：实例 ID 靠左，站点类型靠右 */}
+                {/* 身份行①：实例 ID 靠左，代理与站点类型靠右 */}
                 <div className="meta-line">
                   <code style={{ fontSize: 12 }} title={server.instance_id}>
                     {server.instance_id || '未填实例 ID'}
                   </code>
-                  <span
-                    className={`site-tag meta-right ${server.site === 'international' ? 'intl' : ''}`}
-                  >
-                    {server.site === 'international' ? '国际站' : '中国站'}
+                  <span className="meta-right">
+                    {server.proxy_configured && (
+                      <span
+                        className="proxy-tag"
+                        title={`阿里云 API 经由代理：${server.socks5_proxy_masked || 'SOCKS5'}`}
+                      >
+                        <Shield size={10} />
+                        SOCKS5
+                      </span>
+                    )}
+                    <span className={`site-tag ${server.site === 'international' ? 'intl' : ''}`}>
+                      {server.site === 'international' ? '国际站' : '中国站'}
+                    </span>
                   </span>
                 </div>
                 {/* 身份行②：公网 IP 靠左，地域靠右 */}
@@ -585,9 +595,20 @@ function ServerTable({
                 </td>
                 <td data-label="站点 / 地域">
                   <div className="server-table-region">
-                    <span className={`site-tag ${server.site === 'international' ? 'intl' : ''}`}>
-                      {server.site === 'international' ? '国际' : '中国'}
-                    </span>
+                    <div className="server-table-tags">
+                      <span className={`site-tag ${server.site === 'international' ? 'intl' : ''}`}>
+                        {server.site === 'international' ? '国际' : '中国'}
+                      </span>
+                      {server.proxy_configured && (
+                        <span
+                          className="proxy-tag"
+                          title={`阿里云 API 经由代理：${server.socks5_proxy_masked || 'SOCKS5'}`}
+                        >
+                          <Shield size={10} />
+                          代理
+                        </span>
+                      )}
+                    </div>
                     <span className="server-table-cell">
                       <RegionFlag regionId={server.region_id} />
                       {/* 地域名长度不一（中国香港 / 日本（东京）），列一窄就会顶到右边的公网 IP 上，

@@ -99,6 +99,10 @@ export type Server = {
   traffic_checked_at: number
   status_checked_at: number
   secret_configured: boolean
+  /** 是否已配置实例级 SOCKS5 代理 */
+  proxy_configured?: boolean
+  /** 脱敏后的代理地址（如 socks5h://***@1.2.3.4:1080），不含密码明文 */
+  socks5_proxy_masked?: string
   managed?: Managed | null
   billing: Billing
   /** 绑定的 DNS 域名；空串 = 没占任何记录 */
@@ -175,6 +179,8 @@ export type Keepalive = {
   site?: SiteType
   status_checked_at: number
   dns_record?: string
+  proxy_configured?: boolean
+  socks5_proxy_masked?: string
 }
 
 export type ShiftMember = {
@@ -433,6 +439,8 @@ export function emptyServer(): Server {
     traffic_checked_at: 0,
     status_checked_at: 0,
     secret_configured: false,
+    proxy_configured: false,
+    socks5_proxy_masked: '',
     billing: {
       monthly_cost: null,
       balance: null,

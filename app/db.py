@@ -57,7 +57,9 @@ CREATE TABLE IF NOT EXISTS servers (
     billing_error       TEXT    NOT NULL DEFAULT '',
     created_at          INTEGER NOT NULL DEFAULT 0,
     -- 服务器在「服务器」页的手动排序权重，小的排前面；等于 id 时按添加顺序
-    sort_order          INTEGER NOT NULL DEFAULT 0
+    sort_order          INTEGER NOT NULL DEFAULT 0,
+    -- 可选的实例级 SOCKS5 代理（AES-GCM 加密存储），用于隔离多账号调用阿里云 API 的出口 IP
+    socks5_proxy        TEXT    NOT NULL DEFAULT ''
 );
 
 -- 单机保活：负责「停了就拉起来」，可限定运行时段与日期
@@ -417,6 +419,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
             "probe_last_at": "INTEGER NOT NULL DEFAULT 0",
             "traffic_api_gb": "REAL",
             "traffic_probe_gb": "REAL",
+            # 实例级 SOCKS5 代理（AES-GCM 加密存储）；空串表示直连
+            "socks5_proxy": "TEXT NOT NULL DEFAULT ''",
         },
         "shift_members": {
             "slot_name": "TEXT NOT NULL DEFAULT ''",

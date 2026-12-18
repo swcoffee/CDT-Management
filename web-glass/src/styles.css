@@ -1556,6 +1556,112 @@ input[type='number']::-webkit-inner-spin-button {
   border-color: var(--site-line);
 }
 
+.proxy-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--violet);
+  background: var(--violet-soft);
+  border: 1px solid color-mix(in srgb, var(--violet) 24%, transparent);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.server-table-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
+/* 实例编辑弹窗里的 SOCKS5 代理面板 */
+.proxy-box {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel-inset);
+  padding: 10px 12px;
+}
+
+.proxy-box .toggle-row {
+  padding: 0;
+  border-bottom: 0;
+}
+
+.proxy-body {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.proxy-body .field {
+  margin-bottom: 0;
+}
+
+.proxy-current {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--violet);
+  background: var(--violet-soft);
+  padding: 1px 6px;
+  border-radius: 5px;
+  max-width: 68%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proxy-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.proxy-input-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.proxy-input-row .btn {
+  flex: none;
+  height: 36px;
+}
+
+.proxy-test-result {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.proxy-test-result svg {
+  flex: none;
+}
+
+.proxy-test-result.ok {
+  color: var(--green);
+  background: var(--green-soft);
+  border: 1px solid color-mix(in srgb, var(--green) 24%, transparent);
+}
+
+.proxy-test-result.fail {
+  color: var(--red);
+  background: var(--red-soft);
+  border: 1px solid color-mix(in srgb, var(--red) 24%, transparent);
+}
+
 /* -------------------------------------------------------------- 环形进度 */
 
 .ring {
