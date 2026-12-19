@@ -891,6 +891,12 @@ label {
   box-shadow: var(--shadow-3);
 }
 
+.bind-menu.is-portal {
+  position: fixed;
+  z-index: 60;
+  right: auto;
+}
+
 /* 分组之间一条极淡的分隔线：11px 的组标题和 13px 的选项挨着排时，
    不加线看起来就是一串同级的条目，四个归属组分不出层次 */
 .bind-section {

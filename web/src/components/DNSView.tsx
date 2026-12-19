@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ArrowRight,
   Check,
@@ -112,7 +113,10 @@ function BindPicker({
   useEffect(() => {
     if (!open) return
     function onPointerDown(event: PointerEvent) {
-      if (!boxRef.current?.contains(event.target as Node)) setOpen(false)
+      const target = event.target as Node
+      if (!boxRef.current?.contains(target) && !menuRef.current?.contains(target)) {
+        setOpen(false)
+      }
     }
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') setOpen(false)
@@ -138,22 +142,64 @@ function BindPicker({
     const box = boxRef.current
     const menu = menuRef.current
     if (!box || !menu) return
-    const rect = box.getBoundingClientRect()
-    const gap = 8
-    const navBottom = document.querySelector('.ab-nav-wrap')?.getBoundingClientRect().bottom ?? 0
-    const tabRect = document.querySelector('.ab-tabbar')?.getBoundingClientRect()
-    const bottomLimit = tabRect && tabRect.height > 0 ? tabRect.top : window.innerHeight
-    const below = bottomLimit - rect.bottom - gap
-    const above = rect.top - navBottom - gap
-    // 上限跟 CSS 对齐：手机 264、桌面 400（见 styles.css 的 .bind-menu）
-    const cap = window.innerWidth <= 700 ? 264 : 400
-    const need = Math.min(menu.scrollHeight, cap)
-    const up = below < need && above > below
-    setFlip(up)
-    menu.style.maxHeight = `${Math.round(Math.max(120, Math.min(need, up ? above : below)))}px`
-    const active = activeRef.current
-    if (active) {
-      menu.scrollTop = Math.max(0, active.offsetTop - menu.clientHeight / 2 + active.offsetHeight / 2)
+    const boxEl = box
+    const menuEl = menu
+
+    function position(centerActive: boolean) {
+      const rect = boxEl.getBoundingClientRect()
+      const gap = 4
+      const pad = 8
+      const navRect = document.querySelector('.ab-nav-wrap')?.getBoundingClientRect()
+      const navBottom = navRect ? Math.max(0, navRect.bottom) : 0
+      const tabRect = document.querySelector('.ab-tabbar')?.getBoundingClientRect()
+      const bottomLimit = tabRect && tabRect.height > 0 ? tabRect.top : window.innerHeight
+      if (rect.bottom <= navBottom || rect.top >= bottomLimit) {
+        setOpen(false)
+        return
+      }
+      const below = Math.max(0, bottomLimit - rect.bottom - gap - pad)
+      const above = Math.max(0, rect.top - navBottom - gap - pad)
+      // 上限跟 CSS 对齐：手机 264、桌面 400（见 styles.css 的 .bind-menu）
+      const cap = window.innerWidth <= 700 ? 264 : 400
+      const width = Math.min(rect.width, Math.max(160, window.innerWidth - pad * 2))
+      const left = Math.min(Math.max(pad, rect.left), window.innerWidth - width - pad)
+      menuEl.style.left = `${Math.round(left)}px`
+      menuEl.style.width = `${Math.round(width)}px`
+      menuEl.style.maxHeight = `${cap}px`
+      const need = Math.min(menuEl.scrollHeight + 2, cap)
+      const up = below < need && above > below
+      setFlip(up)
+      const maxH = Math.max(0, Math.floor(Math.min(need, up ? above : below)))
+      menuEl.style.maxHeight = `${maxH}px`
+      if (up) {
+        menuEl.style.top = 'auto'
+        menuEl.style.bottom = `${Math.round(window.innerHeight - rect.top + gap)}px`
+      } else {
+        menuEl.style.bottom = 'auto'
+        menuEl.style.top = `${Math.round(rect.bottom + gap)}px`
+      }
+      if (centerActive) {
+        const active = activeRef.current
+        if (active) {
+          menuEl.scrollTop = Math.max(0, active.offsetTop - menuEl.clientHeight / 2 + active.offsetHeight / 2)
+        }
+      }
+    }
+
+    position(true)
+
+    function onScroll(event: Event) {
+      if (event.target instanceof Node && menuEl.contains(event.target)) return
+      position(false)
+    }
+    function onResize() {
+      position(false)
+    }
+    window.addEventListener('scroll', onScroll, true)
+    window.addEventListener('resize', onResize)
+    return () => {
+      window.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', onResize)
     }
   }, [open])
 
@@ -182,59 +228,61 @@ function BindPicker({
         </span>
         <ChevronDown size={14} className="bind-caret" aria-hidden />
       </button>
-      {open && (
-        <div
-          className="bind-menu"
-          role="listbox"
-          aria-labelledby={id}
-          ref={menuRef}
-          /* 菜单在 draggable 的卡片里：不拦住的话，按住菜单上下拖会变成拖整张卡。
-             preventDefault 掐掉这次拖拽，stopPropagation 挡住卡片那层 onDragStart ——
-             否则卡片照样进入「正在排序」状态，而拖拽已被取消、dragend 不会来，
-             这张卡会一直挂着 dragging 的高亮。 */
-          onDragStart={(event) => {
-            event.preventDefault()
-            event.stopPropagation()
-          }}
-        >
-          <button
-            type="button"
-            role="option"
-            aria-selected={value === ''}
-            ref={value === '' ? activeRef : null}
-            className={`bind-option${value === '' ? ' is-active' : ''}`}
-            onClick={() => pick('')}
+      {open &&
+        createPortal(
+          <div
+            className="bind-menu is-portal"
+            role="listbox"
+            aria-labelledby={id}
+            ref={menuRef}
+            /* 菜单在 draggable 的卡片里：不拦住的话，按住菜单上下拖会变成拖整张卡。
+               preventDefault 掐掉这次拖拽，stopPropagation 挡住卡片那层 onDragStart ——
+               否则卡片照样进入「正在排序」状态，而拖拽已被取消、dragend 不会来，
+               这张卡会一直挂着 dragging 的高亮。 */
+            onDragStart={(event) => {
+              event.preventDefault()
+              event.stopPropagation()
+            }}
           >
-            <span className="bind-option-text">{UNBOUND.label}</span>
-            {value === '' && <Check size={13} aria-hidden />}
-          </button>
-          {sections.map((section) => (
-            <div className="bind-section" key={section.label} role="group" aria-label={section.label}>
-              <div className="bind-section-label">
-                {section.kind && <OwnerIcon kind={section.kind} size={12} />}
-                {section.label}
+            <button
+              type="button"
+              role="option"
+              aria-selected={value === ''}
+              ref={value === '' ? activeRef : null}
+              className={`bind-option${value === '' ? ' is-active' : ''}`}
+              onClick={() => pick('')}
+            >
+              <span className="bind-option-text">{UNBOUND.label}</span>
+              {value === '' && <Check size={13} aria-hidden />}
+            </button>
+            {sections.map((section) => (
+              <div className="bind-section" key={section.label} role="group" aria-label={section.label}>
+                <div className="bind-section-label">
+                  {section.kind && <OwnerIcon kind={section.kind} size={12} />}
+                  {section.label}
+                </div>
+                {section.items.map((item) => (
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={item.value === value}
+                    key={`${section.label}-${item.value}`}
+                    ref={item.value === value ? activeRef : null}
+                    className={`bind-option${item.value === value ? ' is-active' : ''}`}
+                    onClick={() => pick(item.value)}
+                  >
+                    <span className="bind-option-text">
+                      {item.regionId && <RegionFlag regionId={item.regionId} size={15} />}
+                      <span className="bind-item-label">{item.label}</span>
+                    </span>
+                    {item.value === value && <Check size={13} aria-hidden />}
+                  </button>
+                ))}
               </div>
-              {section.items.map((item) => (
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={item.value === value}
-                  key={`${section.label}-${item.value}`}
-                  ref={item.value === value ? activeRef : null}
-                  className={`bind-option${item.value === value ? ' is-active' : ''}`}
-                  onClick={() => pick(item.value)}
-                >
-                  <span className="bind-option-text">
-                    {item.regionId && <RegionFlag regionId={item.regionId} size={15} />}
-                    <span className="bind-item-label">{item.label}</span>
-                  </span>
-                  {item.value === value && <Check size={13} aria-hidden />}
-                </button>
-              ))}
-            </div>
-          ))}
-        </div>
-      )}
+            ))}
+          </div>,
+          document.body,
+        )}
     </div>
   )
 }

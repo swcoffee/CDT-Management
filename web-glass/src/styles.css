@@ -1028,6 +1028,12 @@ label {
   box-shadow: var(--shadow-3);
 }
 
+.bind-menu.is-portal {
+  position: fixed;
+  z-index: 60;
+  right: auto;
+}
+
 /* 分组之间一条极淡的分隔线：11px 的组标题和 13px 的选项挨着排时，
    不加线看起来就是一串同级的条目，四个归属组分不出层次 */
 .bind-section {
@@ -4183,8 +4189,13 @@ input[type='number']::-webkit-inner-spin-button {
 /* 弹窗打开时让主界面退场，露出 body 上那张真实樱花背景，
    这样弹窗的白灰玻璃能直接透出花朵，而不是叠在一堆卡片上显脏。
    只藏侧栏与主内容，toast / 弹窗本身照常显示。 */
-body:has(.overlay) .sidebar,
-body:has(.overlay) .main-area {
+body:has(.overlay:not(.is-center)) .sidebar,
+body:has(.overlay:not(.is-center)) .main-area,
+body:has(.overlay:not(.is-center)) .ab-nav-wrap,
+body:has(.overlay:not(.is-center)) .ab-canvas,
+body:has(.overlay:not(.is-center)) .ab-foot,
+body:has(.overlay:not(.is-center)) .ab-tabbar,
+body:has(.overlay:not(.is-center)) .bind-menu.is-portal {
   visibility: hidden;
 }
 
