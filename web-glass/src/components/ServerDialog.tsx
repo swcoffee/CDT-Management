@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { post } from '../api'
 import { DEFAULT_REGION, GROUP_ORDER, poolOf, regionsFor } from '../regions'
+import { useMask } from '../privacy'
 import type { Server as ServerType, SiteType, StopMode } from '../types'
 import { Modal, Segmented, Switch } from './ui'
 import { RegionFlag } from './RegionFlag'
@@ -54,6 +55,7 @@ export default function ServerDialog({
   onChanged,
 }: Props) {
   const editing = Boolean(server && server.id)
+  const mask = useMask()
   // 配额默认按地域的流量包额度给（中国内地 20 GB、非中国内地 200 GB），但可以手改：
   // 阿里以后调免费额度、或者账号单独谈过配额，都靠这一格。
   // 编辑时用库里存的值，不会被地域默认值悄悄盖掉。
@@ -449,7 +451,7 @@ export default function ServerDialog({
                 )}
                 {editing && server?.proxy_configured && server.socks5_proxy_masked && (
                   <code className="proxy-current" title="当前已保存的代理（账密已脱敏）">
-                    {server.socks5_proxy_masked}
+                    {mask.proxy(server.socks5_proxy_masked)}
                   </code>
                 )}
               </label>
@@ -506,7 +508,7 @@ export default function ServerDialog({
       {!editing && (
         <div className="hint probe-tip">
           <Info size={13} aria-hidden />
-          保存后可在实例编辑中启用流量探针
+          保存后可在「编辑实例」中启用流量探针。
         </div>
       )}
 

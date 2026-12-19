@@ -32,6 +32,7 @@ import {
   ownerTone,
 } from '../owners'
 import { clockText } from '../time'
+import { useMask } from '../privacy'
 import type { Billing, Managed, Server } from '../types'
 import {
   Badge,
@@ -159,6 +160,7 @@ export default function ServersView({
   onReleaseOldEip,
 }: Props) {
   const [viewMode, setViewMode] = useState<ViewMode>('card')
+  const mask = useMask()
   // 归属筛选：'all' = 不过滤，其余见 ownerKeyOf
   const [ownerKey, setOwnerKey] = useState<string>('all')
   // 拖拽排序：记录当前被拖的 id 与悬停目标 id，用于视觉反馈与松手换位
@@ -392,14 +394,14 @@ export default function ServersView({
 
                 {/* 身份行①：实例 ID 靠左，代理与站点类型靠右 */}
                 <div className="meta-line">
-                  <code style={{ fontSize: 12 }} title={server.instance_id}>
-                    {server.instance_id || '未填实例 ID'}
+                  <code style={{ fontSize: 12 }} title={mask.id(server.instance_id)}>
+                    {server.instance_id ? mask.id(server.instance_id) : '未填实例 ID'}
                   </code>
                   <span className="meta-right">
                     {server.proxy_configured && (
                       <span
                         className="proxy-tag"
-                        title={`阿里云 API 经由代理：${server.socks5_proxy_masked || 'SOCKS5'}`}
+                        title={`阿里云 API 经由代理：${mask.proxy(server.socks5_proxy_masked) || 'SOCKS5'}`}
                       >
                         <Shield size={10} />
                         SOCKS5
@@ -413,7 +415,7 @@ export default function ServersView({
                 {/* 身份行②：公网 IP 靠左，地域靠右 */}
                 <div className="meta-line">
                   <span className="addr-chip" title="公网 IP">
-                    {server.public_ip || '无公网 IP'}
+                    {server.public_ip ? mask.ip(server.public_ip) : '无公网 IP'}
                   </span>
                   {/* 悬浮提示给英文地域代码（cn-hongkong 这种），排查时比中文名好对日志 */}
                   <span className="card-region meta-right" title={server.region_id}>
@@ -451,9 +453,9 @@ export default function ServersView({
                 {dnsRecords(server.dns_record).length > 0 && (
                   <div className="card-dns-row">
                     {dnsRecords(server.dns_record).map((record) => (
-                      <span className="dns-chip" key={record} title={record}>
+                      <span className="dns-chip" key={record} title={mask.domain(record)}>
                         <Globe2 size={10} />
-                        <span className="dns-chip-text">{record}</span>
+                        <span className="dns-chip-text">{mask.domain(record)}</span>
                       </span>
                     ))}
                   </div>
@@ -462,7 +464,7 @@ export default function ServersView({
                 {server.eip?.old_kept && (
                   <div className="eip-kept-row">
                     <span className="eip-kept-text" title="旧 IP 已解绑但没释放，仍按闲置计费">
-                      旧 IP {server.eip.old_ip || '—'} 已保留
+                      旧 IP {server.eip.old_ip ? mask.ip(server.eip.old_ip) : '—'} 已保留
                     </span>
                     <button
                       className="btn ghost sm"
@@ -546,6 +548,7 @@ function ServerTable({
   onBilling: (server: Server) => void
   onReplaceEip: (server: Server) => void
 }) {
+  const mask = useMask()
   return (
     <div className="card server-table-card">
       <table className="server-table">
@@ -593,8 +596,8 @@ function ServerTable({
                   <div className="server-table-title" title={server.label}>
                     {server.label}
                   </div>
-                  <code className="server-table-sub" title={server.instance_id}>
-                    {server.instance_id || '未填实例 ID'}
+                  <code className="server-table-sub" title={mask.id(server.instance_id)}>
+                    {server.instance_id ? mask.id(server.instance_id) : '未填实例 ID'}
                   </code>
                 </td>
                 <td data-label="站点 / 地域">
@@ -606,7 +609,7 @@ function ServerTable({
                       {server.proxy_configured && (
                         <span
                           className="proxy-tag"
-                          title={`阿里云 API 经由代理：${server.socks5_proxy_masked || 'SOCKS5'}`}
+                          title={`阿里云 API 经由代理：${mask.proxy(server.socks5_proxy_masked) || 'SOCKS5'}`}
                         >
                           <Shield size={10} />
                           代理
@@ -628,13 +631,13 @@ function ServerTable({
                       并成一列后横向省下约 120px，正好让给左边的实例名。
                       data-label 比表头的「IP / 域名」短一截 —— 手机上标签只有 68px，长了会压到数值 */}
                   <div className="server-table-net">
-                    <span className="addr-chip">{server.public_ip || '—'}</span>
+                    <span className="addr-chip">{server.public_ip ? mask.ip(server.public_ip) : '—'}</span>
                     <div className="server-table-dns">
                       {/* 与卡片同一套数据：换班组绑定的域名只出现在当班那台 */}
                       {dnsRecords(server.dns_record).map((record) => (
-                        <span className="dns-chip" key={record} title={record}>
+                        <span className="dns-chip" key={record} title={mask.domain(record)}>
                           <Globe2 size={10} />
-                          <span className="dns-chip-text">{record}</span>
+                          <span className="dns-chip-text">{mask.domain(record)}</span>
                         </span>
                       ))}
                       {!server.dns_record && <span className="server-table-muted">—</span>}

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { regionLabel } from '../regions'
 import { windowSummary } from '../keepalive'
+import { useMask } from '../privacy'
 import type { Keepalive, Server } from '../types'
 import { Badge, Empty, Meter, statusLabel, statusTone } from './ui'
 import { RegionFlag } from './RegionFlag'
@@ -54,6 +55,7 @@ export default function KeepaliveView({
   onAction,
   onRefresh,
 }: Props) {
+  const mask = useMask()
   const available = servers.length - keepalives.length
 
   return (
@@ -147,14 +149,14 @@ export default function KeepaliveView({
 
                 {/* 身份行①：实例 ID 靠左，代理与站点类型靠右 */}
                 <div className="meta-line">
-                  <code style={{ fontSize: 12 }} title={item.instance_id}>
-                    {item.instance_id || '未填实例 ID'}
+                  <code style={{ fontSize: 12 }} title={mask.id(item.instance_id)}>
+                    {item.instance_id ? mask.id(item.instance_id) : '未填实例 ID'}
                   </code>
                   <span className="meta-right">
                     {item.proxy_configured && (
                       <span
                         className="proxy-tag"
-                        title={`阿里云 API 经由代理：${item.socks5_proxy_masked || 'SOCKS5'}`}
+                        title={`阿里云 API 经由代理：${mask.proxy(item.socks5_proxy_masked) || 'SOCKS5'}`}
                       >
                         <Shield size={10} />
                         SOCKS5
@@ -168,7 +170,7 @@ export default function KeepaliveView({
                 {/* 身份行②：公网 IP 靠左，地域靠右 */}
                 <div className="meta-line">
                   <span className="addr-chip" title="公网 IP">
-                    {item.public_ip || '无公网 IP'}
+                    {item.public_ip ? mask.ip(item.public_ip) : '无公网 IP'}
                   </span>
                   <span className="card-region meta-right" title={item.region_id}>
                     <RegionFlag regionId={item.region_id} />
@@ -188,7 +190,7 @@ export default function KeepaliveView({
                     {dnsRecords(item.dns_record).map((record) => (
                       <span className="dns-chip" key={record} title="已绑定的 DNS 记录">
                         <Globe2 size={10} />
-                        <span className="dns-chip-text">{record}</span>
+                        <span className="dns-chip-text">{mask.domain(record)}</span>
                       </span>
                     ))}
                     {schedule && (

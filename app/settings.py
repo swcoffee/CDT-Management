@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 APP_NAME = "cdt-management"
-VERSION = "1.8.11"
+VERSION = "1.8.12"
 
 # 构建渠道：正式版为空字符串，dev 分支的镜像由 CI 传 CDT_CHANNEL=dev。
 # 面板上开发版直接显示 dev —— VERSION 要留给打 tag 时校验，不能改写成 dev，
@@ -28,7 +28,7 @@ BOOTSTRAP_PASSWORD = os.environ.get("CDT_ADMIN_PASSWORD", "").strip()
 BRAND = os.environ.get("CDT_BRAND", "CDT-Management")
 
 # 「关于」里检查更新用的仓库
-REPO = os.environ.get("CDT_REPO", "BeacherZ/cdt-management")
+REPO = os.environ.get("CDT_REPO", "BeacherZ/CDT-Management")
 
 # 对账间隔（秒）。低于 30 秒会打爆阿里云 API 配额。
 RECONCILE_INTERVAL = max(30, int(os.environ.get("CDT_RECONCILE_INTERVAL", "60")))
